@@ -1,0 +1,65 @@
+name: parkflow-parking
+
+services:
+  postgres:
+    image: postgres:16.15
+    container_name: parkflow-parking-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PG_ADMIN_USER:-parkflow_admin}
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:-parkflow_admin_dev_only}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    ports:
+      - "${PARKING_PG_PORT:-55432}:5432"
+    volumes:
+      - parking_pg_data:/var/lib/postgresql/data
+      - ./infra/init-db.sql:/docker-entrypoint-initdb.d/01-init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_ADMIN_USER:-parkflow_admin} -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  parking-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: parkflow-parking
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      PORT: ${PORT:-8080}
+      PARKING_SERVER_ADDRESS: 0.0.0.0
+      PARKING_DB_HOST: postgres
+      PARKING_DB_PORT: 5432
+      PARKING_DB_NAME: ${PARKING_DB_NAME:-db_parking}
+      PARKING_DB_USERNAME: ${PARKING_DB_USERNAME:-parking_app}
+      PARKING_DB_PASSWORD: ${PARKING_DB_PASSWORD:-parking_app_dev_only}
+      PARKING_FLYWAY_ENABLED: ${PARKING_FLYWAY_ENABLED:-true}
+      PARKING_DB_MIGRATION_USERNAME: ${PARKING_DB_MIGRATION_USERNAME:-parking_migrator}
+      PARKING_DB_MIGRATION_PASSWORD: ${PARKING_DB_MIGRATION_PASSWORD:-parking_migrator_dev_only}
+      IDENTITY_JWT_ISSUER: ${IDENTITY_JWT_ISSUER:-https://identity.parkflow.local}
+      IDENTITY_JWT_AUDIENCE: ${IDENTITY_JWT_AUDIENCE:-parkflow-api}
+      IDENTITY_JWKS_URI: ${IDENTITY_JWKS_URI:-http://host.docker.internal:8081/.well-known/jwks.json}
+      BILLING_SERVICE_URL: ${BILLING_SERVICE_URL:-http://host.docker.internal:8083}
+      PARKFLOW_CORS_ALLOWED_ORIGINS: ${PARKFLOW_CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost,http://127.0.0.1}
+    ports:
+      - "${PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  parking_pg_data:
